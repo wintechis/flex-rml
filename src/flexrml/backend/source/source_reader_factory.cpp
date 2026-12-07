@@ -1,12 +1,17 @@
 #include "source_reader_factory.h"
 
+#include <filesystem>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 #include "csv_source_reader.h"
+#include "null_values.h"
 #include "json_source_reader.h"
 #include "xml_source_reader.h"
 
@@ -24,6 +29,76 @@ std::unique_ptr<std::istream> open_csv_stream(
     throw std::runtime_error("Could not open logical source: " + source_path);
   }
   return file;
+}
+
+// Reads a source that declares missing values with rml:null. A field with a
+// declared value becomes the empty field, which every executor treats as a
+// missing value.
+class NullValueReader final : public SourceReader {
+ public:
+  NullValueReader(std::unique_ptr<SourceReader> reader, const std::vector<std::string>& null_values)
+      : reader_(std::move(reader)), null_values_(null_values) {}
+
+  const std::vector<std::string>& header() const override {
+    return reader_->header();
+  }
+
+  bool next(RowView& row) override {
+    if (!reader_->next(row)) {
+      return false;
+    }
+    if (!has_null_value(row.fields)) {
+      return true;
+    }
+    fields_.assign(row.fields.begin(), row.fields.end());
+    for (std::string_view& field : fields_) {
+      if (is_null_value(field)) {
+        field = std::string_view();
+      }
+    }
+    row.fields = fields_;
+    return true;
+  }
+
+  std::optional<std::size_t> row_count_hint() const override {
+    return reader_->row_count_hint();
+  }
+
+ private:
+  bool is_null_value(std::string_view field) const {
+    for (const std::string& null_value : null_values_) {
+      if (field == null_value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool has_null_value(std::span<const std::string_view> fields) const {
+    for (const std::string_view field : fields) {
+      if (is_null_value(field)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  std::unique_ptr<SourceReader> reader_;
+  const std::vector<std::string>& null_values_;
+  std::vector<std::string_view> fields_;
+};
+
+std::unique_ptr<SourceReader> create_plain_source_reader(
+    const std::unordered_map<std::string, std::string>& in_memory_sources,
+    const std::string& source_path);
+
+// A file named `.tsv` is separated by tabs, every other file by commas.
+char csv_separator(const std::string& source_path) {
+  std::string extension = std::filesystem::path(source_path).extension().string();
+  for (char& c : extension) {
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  }
+  return extension == ".tsv" ? '\t' : ',';
 }
 
 }  // namespace
@@ -61,6 +136,19 @@ std::tuple<std::string, std::string, bool> split_iterator_and_data(const std::st
 std::unique_ptr<SourceReader> create_source_reader(
     const std::unordered_map<std::string, std::string>& in_memory_sources,
     const std::string& source_path) {
+  auto reader = create_plain_source_reader(in_memory_sources, source_path);
+  const auto null_values = source_null_values.find(source_path);
+  if (null_values == source_null_values.end()) {
+    return reader;
+  }
+  return std::make_unique<NullValueReader>(std::move(reader), null_values->second);
+}
+
+namespace {
+
+std::unique_ptr<SourceReader> create_plain_source_reader(
+    const std::unordered_map<std::string, std::string>& in_memory_sources,
+    const std::string& source_path) {
   if (auto it = in_memory_sources.find(source_path); it != in_memory_sources.end()) {
     const std::string& value = it->second;
     if (value.rfind(kCsvSourceConfigPrefix, 0) == 0) {
@@ -92,5 +180,8 @@ std::unique_ptr<SourceReader> create_source_reader(
     }
   }
 
-  return std::make_unique<CsvSourceReader>(open_csv_stream(in_memory_sources, source_path));
+  return std::make_unique<CsvSourceReader>(open_csv_stream(in_memory_sources, source_path),
+                                           csv_separator(source_path));
 }
+
+}  // namespace

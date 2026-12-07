@@ -38,6 +38,36 @@ inline constexpr std::string_view kPlainLiteral = "Plain";
 std::string_view infer_literal_datatype(std::string_view rdf_term,
                                         std::string_view lang_tag,
                                         std::string_view data_type);
+// Appends the lexical form of a literal as N-Triples and N-Quads write it: a
+// backslash, a quotation mark, a line feed and a carriage return are escaped.
+// Every other character is written as it is.
+inline void append_literal_lexical_form(std::string_view value, std::string& out) {
+  std::size_t start = 0;
+  while (true) {
+    const std::size_t pos = value.find_first_of("\\\"\n\r", start);
+    if (pos == std::string_view::npos) {
+      out.append(value.substr(start));
+      return;
+    }
+    out.append(value.substr(start, pos - start));
+    switch (value[pos]) {
+      case '\\':
+        out.append("\\\\");
+        break;
+      case '"':
+        out.append("\\\"");
+        break;
+      case '\n':
+        out.append("\\n");
+        break;
+      default:
+        out.append("\\r");
+        break;
+    }
+    start = pos + 1;
+  }
+}
+
 void handle_term_type_into(const std::string& term_type,
                            std::string_view rdf_term,
                            const std::string& lang_tag,

@@ -60,11 +60,13 @@ void split_csv_line_into(const std::string& str, char separator, std::vector<std
   std::string* token = &result[0];
   bool insideQuotes = false;
 
-  for (char c : str) {
+  for (std::size_t i = 0; i < str.size(); ++i) {
+    const char c = str[i];
     if (c == '"') {
-      // Handle quote escaping
-      if (insideQuotes && !token->empty() && token->back() == '"') {
-        token->pop_back();
+      // Inside a quoted field, two quotation marks stand for one.
+      if (insideQuotes && i + 1 < str.size() && str[i + 1] == '"') {
+        token->push_back('"');
+        ++i;
       } else {
         insideQuotes = !insideQuotes;
       }
@@ -97,7 +99,7 @@ bool split_csv_line_views_into(const std::string& str, char separator, std::vect
   if (std::memchr(data, '"', size) != nullptr ||
       std::memchr(data, '\r', size) != nullptr ||
       std::memchr(data, '\n', size) != nullptr ||
-      std::memchr(data, '\t', size) != nullptr) {
+      (separator != '\t' && std::memchr(data, '\t', size) != nullptr)) {
     return false;
   }
 
@@ -713,7 +715,7 @@ std::string handle_term_type(const std::string& term_type,
     std::string literal;
     literal.reserve(rdf_term.size() + data_type.size() + lang_tag.size() + 6);
     literal.push_back('"');
-    literal.append(rdf_term);
+    append_literal_lexical_form(rdf_term, literal);
     literal.push_back('"');
 
     // datatype is more important then langtag
@@ -782,7 +784,7 @@ void handle_term_type_into(const std::string& term_type,
       out.reserve(required_size);
     }
     out.push_back('"');
-    out.append(rdf_term);
+    append_literal_lexical_form(rdf_term, out);
     out.push_back('"');
 
     if (data_type != "None") {

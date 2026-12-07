@@ -1,5 +1,7 @@
 #include "json_source_reader.h"
 
+#include "source_columns.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -84,6 +86,7 @@ std::shared_ptr<const JsonSourceReader::Data> JsonSourceReader::load_data(const 
     if (try_load_flat_root_array(source_path, flat_data)) {
       build_row_views(flat_data);
       *data = std::move(flat_data);
+      TypedColumns::add(source_path.string(), data->typed_columns);
       {
         std::lock_guard<std::mutex> lock(cache_mutex);
         cache[cache_key] = data;
@@ -103,6 +106,7 @@ std::shared_ptr<const JsonSourceReader::Data> JsonSourceReader::load_data(const 
   if (is_flat_object_array(*container)) {
     load_flat_object_array(*container, *data);
     build_row_views(*data);
+    TypedColumns::add(source_path.string(), data->typed_columns);
     {
       std::lock_guard<std::mutex> lock(cache_mutex);
       cache[cache_key] = data;
@@ -123,13 +127,14 @@ std::shared_ptr<const JsonSourceReader::Data> JsonSourceReader::load_data(const 
   }
 
   for (const auto& item : container->array_range()) {
-    auto expanded_rows = expand_json_row(item, "", header_index, data->header.size());
+    auto expanded_rows = expand_json_row(item, "", header_index, data->header.size(), data->typed_columns);
     data->rows.reserve(data->rows.size() + expanded_rows.size());
     for (auto& expanded_row : expanded_rows) {
       data->rows.push_back(std::move(expanded_row.values));
     }
   }
   build_row_views(*data);
+  TypedColumns::add(source_path.string(), data->typed_columns);
 
   {
     std::lock_guard<std::mutex> lock(cache_mutex);
@@ -426,7 +431,9 @@ bool consume_literal(std::string_view text, std::size_t& pos, std::string_view l
   return true;
 }
 
-bool parse_json_scalar_token(std::string_view text, std::size_t& pos, std::string& out) {
+// `typed` tells whether the value is a JSON number or a JSON boolean.
+bool parse_json_scalar_token(std::string_view text, std::size_t& pos, std::string& out, bool& typed) {
+  typed = false;
   if (pos >= text.size()) {
     return false;
   }
@@ -434,14 +441,17 @@ bool parse_json_scalar_token(std::string_view text, std::size_t& pos, std::strin
     return parse_json_string_token(text, pos, out);
   }
   if (text[pos] == '-' || std::isdigit(static_cast<unsigned char>(text[pos])) != 0) {
+    typed = true;
     return parse_json_number_token(text, pos, out);
   }
   if (consume_literal(text, pos, "true")) {
     out = "True";
+    typed = true;
     return true;
   }
   if (consume_literal(text, pos, "false")) {
     out = "False";
+    typed = true;
     return true;
   }
   if (consume_literal(text, pos, "null")) {
@@ -462,6 +472,7 @@ bool JsonSourceReader::try_load_flat_root_array(const std::filesystem::path& sou
 
   std::unordered_map<std::string, std::size_t> header_index;
   std::vector<std::pair<std::string, std::string>> fields;
+  std::vector<unsigned char> typed;
   std::string line;
   while (std::getline(input, line)) {
     bool is_object = false;
@@ -471,8 +482,13 @@ bool JsonSourceReader::try_load_flat_root_array(const std::filesystem::path& sou
     if (!is_object) {
       continue;
     }
-    if (!parse_flat_object_line(line, fields)) {
+    if (!parse_flat_object_line(line, fields, typed)) {
       return false;
+    }
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+      if (typed[i] != 0) {
+        data.typed_columns.insert(fields[i].first);
+      }
     }
     for (const auto& field : fields) {
       if (header_index.find(field.first) == header_index.end()) {
@@ -498,8 +514,10 @@ bool JsonSourceReader::try_load_flat_root_array(const std::filesystem::path& sou
 }
 
 bool JsonSourceReader::parse_flat_object_line(std::string_view line,
-                                              std::vector<std::pair<std::string, std::string>>& fields) {
+                                              std::vector<std::pair<std::string, std::string>>& fields,
+                                              std::vector<unsigned char>& typed) {
   fields.clear();
+  typed.clear();
   std::size_t pos = 0;
   skip_json_ws(line, pos);
   if (pos >= line.size() || line[pos] != '{') {
@@ -525,10 +543,12 @@ bool JsonSourceReader::parse_flat_object_line(std::string_view line,
     }
     ++pos;
     skip_json_ws(line, pos);
-    if (!parse_json_scalar_token(line, pos, value)) {
+    bool value_is_typed = false;
+    if (!parse_json_scalar_token(line, pos, value, value_is_typed)) {
       return false;
     }
     fields.emplace_back(std::move(key), std::move(value));
+    typed.push_back(value_is_typed ? 1 : 0);
     skip_json_ws(line, pos);
     if (pos >= line.size()) {
       return false;
@@ -546,6 +566,10 @@ bool JsonSourceReader::parse_flat_object_line(std::string_view line,
     return false;
   }
   return false;
+}
+
+bool JsonSourceReader::has_natural_datatype(const Json& value) {
+  return value.is_number() || value.is_bool();
 }
 
 bool JsonSourceReader::is_flat_object_array(const Json& container) {
@@ -584,6 +608,9 @@ void JsonSourceReader::load_flat_object_array(const Json& container,
     for (const auto& member : item.object_range()) {
       if (auto found = header_index.find(member.key()); found != header_index.end()) {
         row[found->second] = scalar_to_string(member.value());
+        if (has_natural_datatype(member.value())) {
+          data.typed_columns.insert(member.key());
+        }
       }
     }
     data.rows.push_back(std::move(row));
@@ -635,12 +662,13 @@ std::vector<JsonSourceReader::BuildRow> JsonSourceReader::expand_json_row(
     const Json& value,
     const std::string& parent_key,
     const std::unordered_map<std::string, std::size_t>& header_index,
-    std::size_t column_count) {
+    std::size_t column_count,
+    std::unordered_set<std::string>& typed_columns) {
   if (value.is_object()) {
     std::vector<BuildRow> rows = {BuildRow{Row(column_count), std::vector<unsigned char>(column_count)}};
     for (const auto& member : value.object_range()) {
       const std::string nested_key = parent_key.empty() ? member.key() : parent_key + "." + member.key();
-      auto nested_rows = expand_json_row(member.value(), nested_key, header_index, column_count);
+      auto nested_rows = expand_json_row(member.value(), nested_key, header_index, column_count, typed_columns);
       std::vector<BuildRow> combined_rows;
       combined_rows.reserve(rows.size() * nested_rows.size());
       for (const auto& base_row : rows) {
@@ -669,7 +697,7 @@ std::vector<JsonSourceReader::BuildRow> JsonSourceReader::expand_json_row(
     std::vector<BuildRow> rows;
     for (const auto& item : value.array_range()) {
       if (item.is_object() || item.is_array()) {
-        auto nested_rows = expand_json_row(item, list_key, header_index, column_count);
+        auto nested_rows = expand_json_row(item, list_key, header_index, column_count, typed_columns);
         rows.reserve(rows.size() + nested_rows.size());
         for (auto& nested_row : nested_rows) {
           rows.push_back(std::move(nested_row));
@@ -679,6 +707,9 @@ std::vector<JsonSourceReader::BuildRow> JsonSourceReader::expand_json_row(
         if (auto found = header_index.find(list_key); found != header_index.end()) {
           row.values[found->second] = scalar_to_string(item);
           row.present[found->second] = 1;
+          if (has_natural_datatype(item)) {
+            typed_columns.insert(list_key);
+          }
         }
         rows.push_back(std::move(row));
       }
@@ -690,6 +721,9 @@ std::vector<JsonSourceReader::BuildRow> JsonSourceReader::expand_json_row(
   if (auto found = header_index.find(parent_key); found != header_index.end()) {
     row.values[found->second] = scalar_to_string(value);
     row.present[found->second] = 1;
+    if (has_natural_datatype(value)) {
+      typed_columns.insert(parent_key);
+    }
   }
   return {std::move(row)};
 }

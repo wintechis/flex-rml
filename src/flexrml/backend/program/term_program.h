@@ -1,5 +1,6 @@
 #pragma once
 
+#include <unordered_set>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -69,9 +70,14 @@ struct CompiledRuntimeTerm {
 int projected_column_index(const std::vector<std::string>& projected_header,
                            std::string_view name);
 
+// `typed_columns` names the attributes with values of a natural datatype, for a
+// source that knows the datatypes of its values (a JSON source). A reference to
+// another attribute of such a source generates simple literals. Without the
+// set, the datatype is inferred from the lexical form as before.
 CompiledRuntimeTerm compile_runtime_term(const std::vector<std::string>& content,
                                          const std::vector<std::string>& projected_header,
-                                         const std::string& base_uri);
+                                         const std::string& base_uri,
+                                         const std::unordered_set<std::string>* typed_columns = nullptr);
 
 bool term_needs_row_map(const std::vector<std::string>& content,
                         const CompiledTerm& compiled);

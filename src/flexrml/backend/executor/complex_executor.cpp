@@ -525,8 +525,11 @@ int execute_complex(const fs::path& output_file_name,
   for (const auto& attr : projected_attributes_right) {
     joined_headers.push_back(right_name + "_" + attr);
   }
+  const auto typed_columns = joined_typed_columns(left_path, left_name, projected_attributes_left,
+                                                  right_path, right_name, projected_attributes_right);
   CompiledComplexRenderPlan render_plan =
-      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content);
+      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content, nullptr,
+                                  typed_columns ? &*typed_columns : nullptr);
   std::unordered_map<std::string, std::string> row_map;
   if (render_plan.needs_row_map) {
     initialize_row_map(row_map, joined_headers);
@@ -698,8 +701,11 @@ std::unordered_set<std::string> execute_complex_dependent(const fs::path& output
   for (const auto& attr : projected_attributes_right) {
     joined_headers.push_back(right_name + "_" + attr);
   }
+  const auto typed_columns = joined_typed_columns(left_path, left_name, projected_attributes_left,
+                                                  right_path, right_name, projected_attributes_right);
   CompiledComplexRenderPlan render_plan =
-      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content);
+      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content, nullptr,
+                                  typed_columns ? &*typed_columns : nullptr);
   std::unordered_map<std::string, std::string> row_map;
   if (render_plan.needs_row_map) {
     initialize_row_map(row_map, joined_headers);
@@ -873,8 +879,11 @@ int execute_complex_with_graph(const fs::path& output_file_name,
   for (const auto& attr : projected_attributes_right) {
     joined_headers.push_back(right_name + "_" + attr);
   }
+  const auto typed_columns = joined_typed_columns(left_path, left_name, projected_attributes_left,
+                                                  right_path, right_name, projected_attributes_right);
   CompiledComplexRenderPlan render_plan =
-      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content, &g_content);
+      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content, &g_content,
+                                  typed_columns ? &*typed_columns : nullptr);
   std::unordered_map<std::string, std::string> row_map;
   if (render_plan.needs_row_map) {
     initialize_row_map(row_map, joined_headers);
@@ -1054,8 +1063,11 @@ std::unordered_set<std::string> execute_complex_with_graph_dependent(const fs::p
   for (const auto& attr : projected_attributes_right) {
     joined_headers.push_back(right_name + "_" + attr);
   }
+  const auto typed_columns = joined_typed_columns(left_path, left_name, projected_attributes_left,
+                                                  right_path, right_name, projected_attributes_right);
   CompiledComplexRenderPlan render_plan =
-      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content, &g_content);
+      compile_complex_render_plan(joined_headers, base_uri, s_content, p_content, o_content, &g_content,
+                                  typed_columns ? &*typed_columns : nullptr);
   std::unordered_map<std::string, std::string> row_map;
   if (render_plan.needs_row_map) {
     initialize_row_map(row_map, joined_headers);

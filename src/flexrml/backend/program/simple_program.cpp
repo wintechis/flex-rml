@@ -7,6 +7,7 @@
 #include <unordered_map>
 
 #include "csv_row.h"
+#include "source_columns.h"
 
 static void initialize_row_map(std::unordered_map<std::string, std::string>& row,
                                const std::vector<std::string>& projected_header) {
@@ -22,13 +23,14 @@ CompiledSimplePlan compile_simple_plan(const std::vector<std::string>& projected
                                        const std::vector<std::string>& s_content,
                                        const std::vector<std::string>& p_content,
                                        const std::vector<std::string>& o_content,
-                                       const std::vector<std::string>* g_content) {
+                                       const std::vector<std::string>* g_content,
+                                       const std::unordered_set<std::string>* typed_columns) {
   CompiledSimplePlan plan;
-  plan.subject = compile_runtime_term(s_content, projected_header, base_uri);
-  plan.predicate = compile_runtime_term(p_content, projected_header, base_uri);
-  plan.object = compile_runtime_term(o_content, projected_header, base_uri);
+  plan.subject = compile_runtime_term(s_content, projected_header, base_uri, typed_columns);
+  plan.predicate = compile_runtime_term(p_content, projected_header, base_uri, typed_columns);
+  plan.object = compile_runtime_term(o_content, projected_header, base_uri, typed_columns);
   if (g_content != nullptr) {
-    plan.graph = compile_runtime_term(*g_content, projected_header, base_uri);
+    plan.graph = compile_runtime_term(*g_content, projected_header, base_uri, typed_columns);
     plan.has_graph = true;
   }
 
@@ -91,7 +93,8 @@ void prepare_simple_plan_from_header(const SimplePlan& source,
       source.s_content,
       source.p_content,
       source.o_content,
-      source.generate_graph ? &source.g_content : nullptr);
+      source.generate_graph ? &source.g_content : nullptr,
+      TypedColumns::find(source.input_file_name));
 }
 
 static bool can_cache_fused_term(const CompiledRuntimeTerm& term) {

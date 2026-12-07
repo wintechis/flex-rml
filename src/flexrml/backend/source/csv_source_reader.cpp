@@ -4,14 +4,14 @@
 
 #include "utils.h"
 
-CsvSourceReader::CsvSourceReader(std::unique_ptr<std::istream> input)
-    : input_(std::move(input)) {
+CsvSourceReader::CsvSourceReader(std::unique_ptr<std::istream> input, char separator)
+    : input_(std::move(input)), separator_(separator) {
   line_.reserve(512);
   fields_.reserve(32);
   field_views_.reserve(32);
 
   if (input_ != nullptr && std::getline(*input_, line_)) {
-    header_ = split_csv_line(line_, ',');
+    header_ = split_csv_line(line_, separator_);
   }
 }
 
@@ -24,12 +24,12 @@ bool CsvSourceReader::next(RowView& row) {
     return false;
   }
 
-  if (split_csv_line_views_into(line_, ',', field_views_)) {
+  if (split_csv_line_views_into(line_, separator_, field_views_)) {
     row.fields = field_views_;
     return true;
   }
 
-  split_csv_line_into(line_, ',', fields_);
+  split_csv_line_into(line_, separator_, fields_);
   if (field_views_.size() < fields_.size()) {
     field_views_.resize(fields_.size());
   }

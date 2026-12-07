@@ -15,6 +15,7 @@
 
 #include "json_preprocessor.h"
 #include "json_source_reader.h"
+#include "null_values.h"
 #include "physical_plan.h"
 #include "source_reader_factory.h"
 
@@ -46,10 +47,13 @@ using IteratorConfig = std::map<std::string, std::string>;
 using IteratorMap = std::map<std::string, IteratorConfig>;
 using RuntimeSourceMap = std::unordered_map<std::string, std::string>;
 
+using NullValueMap = std::unordered_map<std::string, std::vector<std::string>>;
+
 struct RuntimePlan {
   std::string ra;
   std::vector<IteratorMap> iterators;
   std::vector<std::string> base_uris;
+  NullValueMap null_values;
 };
 
 std::string read_text_file(const std::filesystem::path& path) {
@@ -329,6 +333,39 @@ std::string canonicalize_mapping_graph(const std::string& rml_string,
   }
 
   return join(lines, "\n");
+}
+
+// The values that the sources declare as missing with rml:null, by the path
+// of the source. The empty value needs no entry, because every executor
+// treats an empty field as a missing value.
+NullValueMap get_null_values(const std::string& rml_string) {
+  std::vector<std::vector<std::string>> triples;
+  for (const auto& line : raw_non_empty_lines(rml_string)) {
+    auto triple = split(line, "|||");
+    if (triple.size() == 3) {
+      triples.push_back(std::move(triple));
+    }
+  }
+
+  NullValueMap null_values;
+  for (const auto& null_triple : triples) {
+    if (null_triple[1] != "http://w3id.org/rml/null" || null_triple[2].empty()) {
+      continue;
+    }
+    // The source is named by its path, or by the node itself without a path.
+    std::string path = null_triple[0];
+    for (const auto& path_triple : triples) {
+      if (path_triple[0] == null_triple[0] && path_triple[1] == "http://w3id.org/rml/path") {
+        path = path_triple[2];
+        break;
+      }
+    }
+    auto& values = null_values[path];
+    if (std::find(values.begin(), values.end(), null_triple[2]) == values.end()) {
+      values.push_back(null_triple[2]);
+    }
+  }
+  return null_values;
 }
 
 std::string new_bnode(const std::vector<std::string>& lines, const std::string& prefix = "b") {
@@ -618,6 +655,7 @@ RuntimePlan build_runtime_plan(const Options& options) {
       normalize_jsonpath_references(join(ra_expressions, "\n") + "\n"),
       ra_iterators,
       ra_base_uris,
+      get_null_values(compatible_mapping),
   };
 }
 
@@ -745,6 +783,7 @@ std::string generate_plan(const Options& options) {
 
 std::string execute_mapping(const Options& options) {
   auto plan = build_runtime_plan(options);
+  source_null_values = plan.null_values;
   auto in_memory_data = preprocess_runtime_inputs(plan, options.in_memory_sources);
   const bool keep_in_memory = options.output_file_path.empty();
   const auto plan_partitions = create_plan_partitions(

@@ -237,7 +237,7 @@ static void append_literal_term(std::string_view rdf_term,
     out.reserve(required_size);
   }
   out.push_back('"');
-  out.append(rdf_term);
+  append_literal_lexical_form(rdf_term, out);
   out.push_back('"');
   if (effective_data_type != "None") {
     out.append("^^<");

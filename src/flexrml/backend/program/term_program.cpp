@@ -110,7 +110,8 @@ static bool template_literals_are_safe_iri(const CompiledTerm& term) {
 
 static CompiledTerm compile_term(const std::vector<std::string>& content,
                                  const std::vector<std::string>& projected_header,
-                                 const std::string& base_uri) {
+                                 const std::string& base_uri,
+                                 const std::unordered_set<std::string>* typed_columns) {
   CompiledTerm term;
   if (content.size() < 3 || content[1] == "function") {
     return term;
@@ -156,7 +157,10 @@ static CompiledTerm compile_term(const std::vector<std::string>& content,
     if (term.reference_index < 0) {
       return CompiledTerm{};
     }
-    term.infer_datatype = is_literal && !plain_literal && term.lang_tag == "None" && term.data_type == "None";
+    // an attribute of a JSON source with only JSON strings has no natural datatype
+    const bool only_strings = typed_columns != nullptr && !typed_columns->contains(term.term_map);
+    term.infer_datatype = is_literal && !plain_literal && !only_strings &&
+                          term.lang_tag == "None" && term.data_type == "None";
   } else if (content[1] == "template") {
     term.map_type = CompiledTermMapType::Template;
     if (!compile_template_parts(term.term_map, projected_header, term.parts)) {
@@ -182,10 +186,11 @@ bool term_needs_row_map(const std::vector<std::string>& content,
 
 CompiledRuntimeTerm compile_runtime_term(const std::vector<std::string>& content,
                                          const std::vector<std::string>& projected_header,
-                                         const std::string& base_uri) {
+                                         const std::string& base_uri,
+                                         const std::unordered_set<std::string>* typed_columns) {
   CompiledRuntimeTerm term;
   term.content = content;
-  term.compiled = compile_term(term.content, projected_header, base_uri);
+  term.compiled = compile_term(term.content, projected_header, base_uri, typed_columns);
   if (term.content.empty() || term.content[0] == "NULL") {
     term.render_op = CompiledRuntimeTerm::RenderOp::Null;
   } else if (term.content.size() > 1 && term.content[1] == "function") {

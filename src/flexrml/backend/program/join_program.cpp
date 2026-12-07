@@ -1,3 +1,4 @@
+#include "source_columns.h"
 #include "join_program.h"
 
 #include <unordered_map>
@@ -76,13 +77,14 @@ CompiledComplexRenderPlan compile_complex_render_plan(const std::vector<std::str
                                                       const std::vector<std::string>& s_content,
                                                       const std::vector<std::string>& p_content,
                                                       const std::vector<std::string>& o_content,
-                                                      const std::vector<std::string>* g_content) {
+                                                      const std::vector<std::string>* g_content,
+                                                      const std::unordered_set<std::string>* typed_columns) {
   CompiledComplexRenderPlan plan;
-  plan.subject = compile_runtime_term(s_content, joined_headers, base_uri);
-  plan.predicate = compile_runtime_term(p_content, joined_headers, base_uri);
-  plan.object = compile_runtime_term(o_content, joined_headers, base_uri);
+  plan.subject = compile_runtime_term(s_content, joined_headers, base_uri, typed_columns);
+  plan.predicate = compile_runtime_term(p_content, joined_headers, base_uri, typed_columns);
+  plan.object = compile_runtime_term(o_content, joined_headers, base_uri, typed_columns);
   if (g_content != nullptr) {
-    plan.graph = compile_runtime_term(*g_content, joined_headers, base_uri);
+    plan.graph = compile_runtime_term(*g_content, joined_headers, base_uri, typed_columns);
     plan.has_graph = true;
   }
 
@@ -96,4 +98,31 @@ CompiledComplexRenderPlan compile_complex_render_plan(const std::vector<std::str
   }
   compile_complex_term_cache(plan, base_uri);
   return plan;
+}
+
+std::optional<std::unordered_set<std::string>> joined_typed_columns(
+    const std::string& left_path,
+    const std::string& left_name,
+    const std::vector<std::string>& left_attributes,
+    const std::string& right_path,
+    const std::string& right_name,
+    const std::vector<std::string>& right_attributes) {
+  const auto* left_typed = TypedColumns::find(left_path);
+  const auto* right_typed = TypedColumns::find(right_path);
+  if (left_typed == nullptr && right_typed == nullptr) {
+    return std::nullopt;
+  }
+
+  std::unordered_set<std::string> typed;
+  for (const auto& attribute : left_attributes) {
+    if (left_typed == nullptr || left_typed->contains(attribute)) {
+      typed.insert(left_name + "_" + attribute);
+    }
+  }
+  for (const auto& attribute : right_attributes) {
+    if (right_typed == nullptr || right_typed->contains(attribute)) {
+      typed.insert(right_name + "_" + attribute);
+    }
+  }
+  return typed;
 }

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "physical_plan.h"
+#include "utils.h"
 
 std::string ra_partitioner_string(const std::string& ra_expressions);
 
@@ -205,7 +206,10 @@ std::string typed_constant_value(const std::vector<std::string>& element) {
     return "_:" + element[0];
   }
   if (element[2] != "literal") {
-    return "\"" + element[0] + "\"";
+    std::string value = "\"";
+    append_literal_lexical_form(element[0], value);
+    value += "\"";
+    return value;
   }
 
   std::string language = element.size() > 3 ? element[3] : "None";
@@ -220,7 +224,9 @@ std::string typed_constant_value(const std::vector<std::string>& element) {
     }
   }
 
-  std::string value = "\"" + element[0] + "\"";
+  std::string value = "\"";
+  append_literal_lexical_form(element[0], value);
+  value += "\"";
   if (language != "None") {
     value += "@" + language;
   } else if (datatype != "None") {

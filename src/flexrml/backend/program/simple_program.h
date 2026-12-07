@@ -67,7 +67,8 @@ CompiledSimplePlan compile_simple_plan(const std::vector<std::string>& projected
                                        const std::vector<std::string>& s_content,
                                        const std::vector<std::string>& p_content,
                                        const std::vector<std::string>& o_content,
-                                       const std::vector<std::string>* g_content = nullptr);
+                                       const std::vector<std::string>* g_content = nullptr,
+                                       const std::unordered_set<std::string>* typed_columns = nullptr);
 
 void prepare_simple_plan_from_header(const SimplePlan& source,
                                      const std::vector<std::string>& header,
